@@ -93,3 +93,94 @@ describe('calculateIrr — sanity checks', () => {
     expect(r.exitValue).toBeCloseTo(32_253_785, -3);
   });
 });
+
+describe('calculateIrr — input validation', () => {
+  const VALID = {
+    purchasePrice: 5_000_000,
+    netOperatingIncome: 400_000,
+    noiGrowthRate: 3,
+    holdPeriod: 10,
+    exitCapRate: 6.5,
+  };
+
+  it('throws when exitCapRate is 0 (would divide-by-zero on exit value)', () => {
+    expect(() => calculateIrr({ ...VALID, exitCapRate: 0 })).toThrow(
+      /exitCapRate/,
+    );
+  });
+
+  it('throws when exitCapRate is negative', () => {
+    expect(() => calculateIrr({ ...VALID, exitCapRate: -1 })).toThrow(
+      /exitCapRate/,
+    );
+  });
+
+  it('throws when purchasePrice is 0', () => {
+    expect(() => calculateIrr({ ...VALID, purchasePrice: 0 })).toThrow(
+      /purchasePrice/,
+    );
+  });
+
+  it('throws when holdPeriod is below 1 year', () => {
+    expect(() => calculateIrr({ ...VALID, holdPeriod: 0 })).toThrow(
+      /holdPeriod/,
+    );
+  });
+
+  it('throws on a non-finite input', () => {
+    expect(() => calculateIrr({ ...VALID, netOperatingIncome: NaN })).toThrow(
+      /finite/,
+    );
+  });
+
+  it('does not mutate its input', () => {
+    const inputs = { ...VALID };
+    const snapshot = { ...VALID };
+    calculateIrr(inputs);
+    expect(inputs).toEqual(snapshot);
+  });
+});
+
+describe('calculateIrr — solver robustness', () => {
+  it('throws (rather than silently clamping) when IRR exceeds the bracket', () => {
+    // $1 buys $1M/yr NOI plus a large exit — the IRR is astronomically above
+    // the 1000% search ceiling, so the root cannot be bracketed.
+    expect(() =>
+      calculateIrr({
+        purchasePrice: 1,
+        netOperatingIncome: 1_000_000,
+        noiGrowthRate: 0,
+        holdPeriod: 5,
+        exitCapRate: 5,
+      }),
+    ).toThrow(/solvable range/);
+  });
+
+  it('solves a loss-making deal to a sensible negative IRR (within the bracket)', () => {
+    // $10M for a 1%-yield asset that sells at a 10% cap → exit ≈ $1M. A real
+    // loss, but nowhere near −99%, so it stays solvable.
+    const r = calculateIrr({
+      purchasePrice: 10_000_000,
+      netOperatingIncome: 100_000,
+      noiGrowthRate: 0,
+      holdPeriod: 5,
+      exitCapRate: 10,
+    });
+    expect(r.irrPercentage).toBeLessThan(0);
+    expect(r.irrPercentage).toBeGreaterThan(-99);
+    expect(Number.isFinite(r.irrPercentage)).toBe(true);
+  });
+
+  it('handles the minimum hold period (1 year)', () => {
+    const r = calculateIrr({
+      purchasePrice: 5_000_000,
+      netOperatingIncome: 400_000,
+      noiGrowthRate: 3,
+      holdPeriod: 1,
+      exitCapRate: 6.5,
+    });
+    // cashFlows = [-purchase, year1 + exit]
+    expect(r.cashFlows.length).toBe(2);
+    expect(Number.isFinite(r.irrPercentage)).toBe(true);
+  });
+});

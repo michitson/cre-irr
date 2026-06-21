@@ -129,3 +129,11 @@ describe('runSensitivity — economic sanity', () => {
     expect(growth.spreadPp).toBeGreaterThan(1);
   });
 });
+
+describe('runSensitivity — input validation', () => {
+  it('propagates calculateIrr validation (throws on an invalid base deal)', () => {
+    expect(() => runSensitivity({ ...STANDARD, exitCapRate: 0 })).toThrow(
+      /exitCapRate/,
+    );
+  });
+});

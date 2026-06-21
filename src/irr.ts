@@ -1,8 +1,11 @@
 /**
- * IRR calculator — verbatim port of calculate_irr_analysis +
- * calculate_irr_manual from reference-python/deal_calculator.py.
+ * IRR calculator — port of calculate_irr_analysis + calculate_irr_manual from
+ * the original reference Python implementation.
  *
- * Validated against irr_reference_values.json. See tests/unit/irr.test.ts.
+ * The IRR is solved by bisection and locked to a golden fixture
+ * (test/fixtures/irr_reference_values.json). Inputs are validated and the solver
+ * throws rather than returning a silently-wrong number when a deal is out of
+ * the solvable range. See test/irr.test.ts.
  */
 
 export interface IrrInputs {
@@ -25,19 +28,40 @@ export interface IrrResult {
   cashFlows: number[];
 }
 
+/** Bisection search bracket. An IRR outside this range cannot be solved. */
+const IRR_LOW = -0.99;
+const IRR_HIGH = 10.0;
+
 /**
- * Bisection-method IRR solver. Matches the Python implementation iteration
- * for iteration: 100 iters, search range [-0.99, 10.0], early-out when
+ * Bisection-method IRR solver. 100 iterations over [-0.99, 10.0], early-out when
  * |NPV| < 1e-6.
+ *
+ * The root must be *bracketed* — NPV has to change sign across the search range.
+ * If it doesn't (both ends share a sign, or NPV is non-finite), the IRR lies
+ * outside [-99%, 1000%] and plain bisection would walk to a boundary and return
+ * a confidently-wrong number. We detect that and throw instead.
  */
 function calculateIrrBisection(cashFlows: number[]): number {
   const npv = (rate: number): number =>
     cashFlows.reduce((sum, cf, i) => sum + cf / Math.pow(1 + rate, i), 0);
 
-  let low = -0.99;
-  let high = 10.0;
-  let mid = 0;
+  let low = IRR_LOW;
+  let high = IRR_HIGH;
 
+  const npvLow = npv(low);
+  const npvHigh = npv(high);
+  if (
+    !Number.isFinite(npvLow) ||
+    !Number.isFinite(npvHigh) ||
+    npvLow * npvHigh > 0
+  ) {
+    throw new RangeError(
+      `IRR is outside the solvable range (${IRR_LOW * 100}% … ${IRR_HIGH * 100}%); ` +
+        `the deal's return is too extreme to solve.`,
+    );
+  }
+
+  let mid = 0;
   for (let i = 0; i < 100; i++) {
     mid = (low + high) / 2;
     const v = npv(mid);
@@ -50,6 +74,30 @@ function calculateIrrBisection(cashFlows: number[]): number {
 
 export function calculateIrr(inputs: IrrInputs): IrrResult {
   const { purchasePrice, netOperatingIncome: noiY1, holdPeriod } = inputs;
+
+  // Validate up front — fail loudly rather than return a silently-wrong number.
+  const allFinite = [
+    purchasePrice,
+    noiY1,
+    inputs.noiGrowthRate,
+    holdPeriod,
+    inputs.exitCapRate,
+  ].every(Number.isFinite);
+  if (!allFinite) {
+    throw new TypeError('calculateIrr: all inputs must be finite numbers.');
+  }
+  if (purchasePrice <= 0) {
+    throw new RangeError('calculateIrr: purchasePrice must be > 0.');
+  }
+  if (inputs.exitCapRate <= 0) {
+    throw new RangeError(
+      'calculateIrr: exitCapRate must be > 0 (it divides forward NOI to set the exit value).',
+    );
+  }
+  if (holdPeriod < 1) {
+    throw new RangeError('calculateIrr: holdPeriod must be >= 1 year.');
+  }
+
   const growth = inputs.noiGrowthRate / 100;
   const exitCap = inputs.exitCapRate / 100;
 
